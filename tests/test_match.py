@@ -51,8 +51,9 @@ async def test_rank_task() -> None:
 
 @pytest.mark.asyncio
 async def test_fuzzy_match() -> None:
-    await fuzzy_match("a", ["abca"]) == [{"value": "abca", "indices": [0]}]
-    await fuzzy_match(
+    assert await fuzzy_match("a", []) == []
+    assert await fuzzy_match("a", ["abca"]) == [{"value": "abca", "indices": [0]}]
+    assert await fuzzy_match(
         "a",
         [{"val": "abca"}, {"val": "aAbc"}],
         key="val",
@@ -62,3 +63,31 @@ async def test_fuzzy_match() -> None:
 
     with pytest.raises(TypeError):
         await fuzzy_match("a", [{"val": "abc"}])
+
+    mixed_haystacks = ["abc", {"val": "abc"}]
+    with pytest.raises(TypeError):
+        await fuzzy_match("a", mixed_haystacks)
+    assert mixed_haystacks == ["abc", {"val": "abc"}]
+
+
+@pytest.mark.asyncio
+async def test_fuzzy_match_does_not_mutate_haystacks() -> None:
+    str_haystacks = ["acb", "acbabc"]
+    expected_str = [
+        {"value": "acbabc", "indices": [3, 4]},
+        {"value": "acb", "indices": [0, 2]},
+    ]
+    assert await fuzzy_match("ab", str_haystacks) == expected_str
+    assert str_haystacks == ["acb", "acbabc"]
+    assert await fuzzy_match("ab", str_haystacks) == expected_str
+
+    dict_haystacks = [{"val": "acb", "id": 1}, {"val": "acbabc", "id": 2}]
+    assert await fuzzy_match("ab", dict_haystacks, key="val") == [
+        {"val": "acbabc", "id": 2, "indices": [3, 4]},
+        {"val": "acb", "id": 1, "indices": [0, 2]},
+    ]
+    assert dict_haystacks == [{"val": "acb", "id": 1}, {"val": "acbabc", "id": 2}]
+    assert await fuzzy_match("abc", dict_haystacks, key="val") == [
+        {"val": "acbabc", "id": 2, "indices": [3, 4, 5]}
+    ]
+    assert dict_haystacks == [{"val": "acb", "id": 1}, {"val": "acbabc", "id": 2}]
