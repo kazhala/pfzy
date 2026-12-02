@@ -1,7 +1,7 @@
 """Module contains the async interface to match needle against haystack in batch."""
 import asyncio
 import heapq
-from typing import Any, Callable, Dict, List, Union, cast
+from typing import Any, Callable, Dict, List, Optional, Union, cast
 
 from pfzy.score import SCORE_INDICES, fzy_scorer
 from pfzy.types import HAYSTACKS
@@ -46,7 +46,7 @@ async def fuzzy_match(
     haystacks: HAYSTACKS,
     key: str = "",
     batch_size: int = 4096,
-    scorer: Callable[[str, str], SCORE_INDICES] = None,
+    scorer: Optional[Callable[[str, str], SCORE_INDICES]] = None,
 ) -> List[Dict[str, Any]]:
     """Fuzzy find the needle within list of haystacks and get matched results with matching index.
 
@@ -78,34 +78,37 @@ async def fuzzy_match(
         >>> asyncio.run(fuzzy_match("ab", ["acb", "acbabc"]))
         [{'value': 'acbabc', 'indices': [3, 4]}, {'value': 'acb', 'indices': [0, 2]}]
     """
+    if not haystacks:
+        return []
+
     if scorer is None:
         scorer = fzy_scorer
 
-    for index, haystack in enumerate(haystacks):
-        if not isinstance(haystack, dict):
+    lookup_key = key or "value"
+    entries: HAYSTACKS = []
+    for haystack in haystacks:
+        if isinstance(haystack, dict):
             if not key:
-                key = "value"
-            haystacks[index] = {key: haystack}
-
-    if not key:
-        raise TypeError(
-            f"${fuzzy_match.__name__} missing 1 required argument: 'key', 'key' is required when haystacks is an instance of dict"
-        )
+                raise TypeError(
+                    f"{fuzzy_match.__name__} missing 1 required argument: 'key', 'key' is required when haystacks is an instance of dict"
+                )
+            entries.append(haystack)
+        else:
+            entries.append({lookup_key: haystack})
 
     batches = await asyncio.gather(
         *(
             _rank_task(
                 scorer,
                 needle,
-                haystacks[offset : offset + batch_size],
-                key,
+                entries[offset : offset + batch_size],
+                lookup_key,
             )
-            for offset in range(0, len(haystacks), batch_size)
+            for offset in range(0, len(entries), batch_size)
         )
     )
     results = heapq.merge(*batches, key=lambda x: x["score"], reverse=True)
-    choices = []
-    for candidate in results:
-        candidate["haystack"]["indices"] = candidate["indices"]
-        choices.append(candidate["haystack"])
-    return choices
+    return [
+        {**candidate["haystack"], "indices": candidate["indices"]}
+        for candidate in results
+    ]
